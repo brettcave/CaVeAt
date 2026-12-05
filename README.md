@@ -41,7 +41,7 @@ Call the reusable Rails CI workflow from another repository. It runs the Rails t
 
 | Input | Type | Default | Description |
 | --- | --- | --- | --- |
-| `ruby-version` | string | `""` | Ruby version to use. An empty value uses `.ruby-version`. |
+| `ruby-version` | string | `""` | Ruby version to use. An empty value uses `ruby/setup-ruby`'s `default`, which reads `.ruby-version`, `.tool-versions`, or `mise.toml`. |
 | `postgres-image` | string | `postgres:17` | PostgreSQL container image used by the test job. |
 | `working-directory` | string | `.` | Working directory containing the Rails application. |
 | `test-command` | string | `bin/rails db:prepare test` | Shell command used to run the test suite. |

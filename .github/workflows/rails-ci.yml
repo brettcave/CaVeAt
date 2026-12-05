@@ -69,11 +69,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Install PostgreSQL client headers
-        run: sudo apt-get install -y libpq-dev
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ inputs.ruby-version || '.ruby-version' }}
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
           bundler-cache: true
           working-directory: ${{ inputs.working-directory }}
       - name: Run tests
@@ -105,7 +105,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ inputs.ruby-version || '.ruby-version' }}
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
           bundler-cache: true
           working-directory: ${{ inputs.working-directory }}
       - name: Run Brakeman
@@ -139,7 +139,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ inputs.ruby-version || '.ruby-version' }}
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
           bundler-cache: true
           working-directory: ${{ inputs.working-directory }}
       # The caller controls which PR events trigger this workflow; use types: [opened, synchronize, reopened, ready_for_review].
