@@ -4,23 +4,7 @@ Reusable GitHub Actions workflows.
 
 ## Python CI
 
-Call the Python CI workflow from another repository:
-
-```yaml
-name: CI
-
-on: [push, pull_request]
-
-jobs:
-  test:
-    uses: brettcave/CaVeAt/.github/workflows/python-ci.yml@main
-```
-
-The workflow sets up Python 3.x, installs `pytest`, and runs `python -m pytest`.
-
-## Python uv CI
-
-Call the reusable uv-based Python CI workflow from another repository. It runs the test command for each configured Python version and can run Ruff linting on eligible pull requests.
+Call the reusable Python CI workflow from another repository. It runs the test command for each configured Python version and can run Ruff linting on eligible pull requests.
 
 | Input | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -44,10 +28,12 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: brettcave/CaVeAt/.github/workflows/python-uv-ci.yml@main
+    uses: brettcave/CaVeAt/.github/workflows/python-ci.yml@main
 ```
 
 Linting runs only on non-draft pull requests: when opened, when new commits are pushed, when reopened, or when marked ready for review. It is skipped for drafts and for pushes. The caller chooses which pull request events trigger its workflow.
+
+Projects that do not use uv can override `test-command`, for example: `with: { test-command: "python -m pip install pytest && python -m pytest" }`.
 
 ## Workflow linting
 
