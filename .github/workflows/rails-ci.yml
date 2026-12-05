@@ -1,0 +1,149 @@
+name: Rails CI
+
+on:
+  workflow_call:
+    inputs:
+      ruby-version:
+        description: Ruby version to use; defaults to the version in .ruby-version.
+        type: string
+        default: ""
+      postgres-image:
+        description: PostgreSQL container image used by the test job.
+        type: string
+        default: postgres:17
+      working-directory:
+        description: Working directory containing the Rails application.
+        type: string
+        default: .
+      test-command:
+        description: Shell command used to run the test suite.
+        type: string
+        default: bin/rails db:prepare test
+      system-tests:
+        description: Whether to run system tests.
+        type: boolean
+        default: true
+      system-test-command:
+        description: Shell command used to run system tests.
+        type: string
+        default: bin/rails db:prepare test:system
+      scan:
+        description: Whether to run security and importmap scans.
+        type: boolean
+        default: true
+      lint:
+        description: Whether to run RuboCop on eligible pull requests.
+        type: boolean
+        default: true
+      lint-command:
+        description: Shell command used for linting.
+        type: string
+        default: bin/rubocop -f github
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    services:
+      postgres:
+        image: ${{ inputs.postgres-image }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RAILS_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client headers
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
+          bundler-cache: true
+          working-directory: ${{ inputs.working-directory }}
+      - name: Run tests
+        run: eval "$TEST_COMMAND"
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+      - name: Run system tests
+        if: inputs.system-tests
+        run: eval "$SYSTEM_TEST_COMMAND"
+        env:
+          SYSTEM_TEST_COMMAND: ${{ inputs.system-test-command }}
+      - name: Upload system test screenshots
+        if: failure() && inputs.system-tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-test-screenshots
+          path: ${{ inputs.working-directory }}/tmp/screenshots
+          if-no-files-found: ignore
+
+  scan:
+    if: inputs.scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
+          bundler-cache: true
+          working-directory: ${{ inputs.working-directory }}
+      - name: Run Brakeman
+        run: bin/brakeman --no-pager
+      - name: Run bundler-audit when available
+        run: |
+          if [ -f bin/bundler-audit ]; then
+            bin/bundler-audit check --update
+          elif bundle exec ruby -e 'require "bundler"; exit Bundler.load.specs.any? { |spec| spec.name == "bundler-audit" } ? 0 : 1'; then
+            bundle exec bundler-audit check --update
+          else
+            echo "bundler-audit is not installed in the bundle; skipping."
+          fi
+      - name: Audit importmaps when available
+        run: |
+          if [ -f bin/importmap ]; then
+            bin/importmap audit
+          else
+            echo "bin/importmap is not present; skipping importmap audit."
+          fi
+
+  lint:
+    if: inputs.lint && github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ inputs.ruby-version || 'default' }}
+          bundler-cache: true
+          working-directory: ${{ inputs.working-directory }}
+      # The caller controls which PR events trigger this workflow; use types: [opened, synchronize, reopened, ready_for_review].
+      - name: Run lint
+        run: eval "$LINT_COMMAND"
+        env:
+          LINT_COMMAND: ${{ inputs.lint-command }}
