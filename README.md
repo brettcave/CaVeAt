@@ -69,6 +69,34 @@ jobs:
 
 Callers need `bin/rubocop` and `bin/brakeman` (Rails 8 generates both) and a Rails app configured to use `pg`. The caller chooses which pull request events trigger the workflow.
 
+## Delete merged branch
+
+Call the reusable workflow when a pull request closes. It deletes the head branch only when the pull request was merged, the branch belongs to the same repository, is not the default or a protected branch, still points to the merged head SHA, and is not used by another open pull request as its head or base. Fork branches and branches that fail any safety check are left alone. An already-deleted branch is treated as success; other GitHub API errors fail the job.
+
+Example caller:
+
+```yaml
+name: Delete merged branch
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+permissions: {}
+jobs:
+  delete-merged-branch:
+    if: github.event.pull_request.merged == true
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: brettcave/CaVeAt/.github/workflows/delete-merged-branch.yml@main
+```
+
+The reusable workflow takes no inputs or secrets and reads pull request data from the caller's event context. `contents: write` permits branch deletion, while `pull-requests: read` permits the open-pull-request safety checks. The workflow does not check out the caller repository or use third-party actions. The equivalent caller in CaVeAt is `.github/workflows/cleanup-branches.yml`.
+
+Run the tests with:
+
+`uv run --no-project --with pytest --with pyyaml pytest -q tests`
+
 ## Workflow linting
 
 The `actionlint` workflow checks the repository's GitHub Actions workflow files on pull requests and pushes to `main`.

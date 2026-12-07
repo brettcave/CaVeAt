@@ -1,0 +1,141 @@
+name: Delete merged branch
+
+on:
+  workflow_call:
+
+jobs:
+  delete:
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete branch when it is safe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          log_branch() {
+            printf 'Branch %q: %s\n' "$HEAD_BRANCH" "$1"
+          }
+
+          api_error_file=$(mktemp)
+          trap 'rm -f "$api_error_file"' EXIT
+
+          if [[ "$MERGED" != "true" ]]; then
+            log_branch "pull request was not merged; leaving it in place"
+            exit 0
+          fi
+
+          if [[ "${HEAD_REPOSITORY,,}" != "${REPOSITORY,,}" ]]; then
+            log_branch "head belongs to another repository; leaving it in place"
+            exit 0
+          fi
+
+          if [[ -z "$REPOSITORY" || -z "$HEAD_BRANCH" || -z "$HEAD_SHA" || -z "$DEFAULT_BRANCH" ]]; then
+            echo "Repository and branch event values must not be empty." >&2
+            exit 1
+          fi
+
+          if [[ "$HEAD_BRANCH" == "$DEFAULT_BRANCH" ]]; then
+            log_branch "is the default branch; leaving it in place"
+            exit 0
+          fi
+
+          urlencode() {
+            jq -nr --arg value "$1" '$value | @uri | gsub("\\("; "%28") | gsub("\\)"; "%29")'
+          }
+
+          encoded_branch=$(urlencode "$HEAD_BRANCH")
+          branch_endpoint="repos/$REPOSITORY/branches/$encoded_branch"
+          if branch_json=$(gh api "$branch_endpoint" 2>"$api_error_file"); then
+            :
+          else
+            api_error=$(cat "$api_error_file")
+            if [[ "$api_error" == *"Branch not found"* && "$api_error" == *"HTTP 404"* ]]; then
+              log_branch "was already deleted"
+              exit 0
+            fi
+            printf 'Branch lookup failed: %s\n' "${api_error:-no error details}" >&2
+            exit 1
+          fi
+
+          returned_branch_name=$(jq -r 'if type == "object" and (.name | type == "string") then .name else "" end' <<<"$branch_json")
+          if [[ "$returned_branch_name" != "$HEAD_BRANCH" ]]; then
+            log_branch "was renamed or deleted; nothing to do"
+            exit 0
+          fi
+          if ! jq -e '.protected | type == "boolean"' >/dev/null 2>&1 <<<"$branch_json"; then
+            echo "Branch lookup did not return its protection status." >&2
+            exit 1
+          fi
+          if [[ "$(jq -r '.protected' <<<"$branch_json")" == "true" ]]; then
+            log_branch "is protected; leaving it in place"
+            exit 0
+          fi
+          if ! jq -e '.commit | type == "object" and (.sha | type == "string")' >/dev/null 2>&1 <<<"$branch_json"; then
+            echo "Branch lookup did not return its current commit SHA." >&2
+            exit 1
+          fi
+          if [[ "$(jq -r '.commit.sha' <<<"$branch_json")" != "$HEAD_SHA" ]]; then
+            log_branch "moved after the merge; leaving it in place"
+            exit 0
+          fi
+
+          repository_owner=${REPOSITORY%%/*}
+          encoded_owner=$(urlencode "$repository_owner")
+          pulls_endpoint="repos/$REPOSITORY/pulls?state=open&head=$encoded_owner%3A$encoded_branch&per_page=1"
+          if head_pulls=$(gh api "$pulls_endpoint" 2>"$api_error_file"); then
+            :
+          else
+            printf 'Open pull request head lookup failed: %s\n' "$(cat "$api_error_file")" >&2
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$head_pulls"; then
+            echo "Open pull request head lookup returned an invalid response." >&2
+            exit 1
+          fi
+          if jq -e 'length > 0' >/dev/null <<<"$head_pulls"; then
+            log_branch "is the head of an open pull request; leaving it in place"
+            exit 0
+          fi
+
+          pulls_endpoint="repos/$REPOSITORY/pulls?state=open&base=$encoded_branch&per_page=1"
+          if base_pulls=$(gh api "$pulls_endpoint" 2>"$api_error_file"); then
+            :
+          else
+            printf 'Open pull request base lookup failed: %s\n' "$(cat "$api_error_file")" >&2
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$base_pulls"; then
+            echo "Open pull request base lookup returned an invalid response." >&2
+            exit 1
+          fi
+          if jq -e 'length > 0' >/dev/null <<<"$base_pulls"; then
+            log_branch "is the base of an open pull request; leaving it in place"
+            exit 0
+          fi
+
+          reference_endpoint="repos/$REPOSITORY/git/refs/heads/$encoded_branch"
+          if gh api -X DELETE "$reference_endpoint" >/dev/null 2>"$api_error_file"; then
+            log_branch "was deleted"
+            exit 0
+          else
+            delete_status=$?
+            api_error=$(cat "$api_error_file")
+            if [[ "$api_error" == *"Reference does not exist"* && "$api_error" == *"HTTP 422"* ]]; then
+              log_branch "was already deleted"
+              exit 0
+            fi
+            printf 'Branch deletion failed (gh exit %s): %s\n' "$delete_status" "${api_error:-no error details}" >&2
+            exit 1
+          fi
