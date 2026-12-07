@@ -1,0 +1,16 @@
+name: Clean up merged pull request branches
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  delete-merged-branch:
+    if: github.event.pull_request.merged == true
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/delete-merged-branch.yml
